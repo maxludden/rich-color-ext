@@ -1,6 +1,5 @@
 ---
 title: Usage
-CSS: styles/extra.css,
 ---
 
 !!! note "Applies to v3.0.0"

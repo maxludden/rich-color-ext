@@ -14,6 +14,13 @@ config/logs/
 config/codex.sqlite3
 config/secret_key
 
+# Tool caches and OS cruft
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.ropeproject/
+.DS_Store
+
 # Virtual environments
 .venv
 codebook.toml

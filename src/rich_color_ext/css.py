@@ -8,7 +8,7 @@ helpers to iterate all known colors. Data comes from :func:`get_css_map`.
 """
 
 from collections.abc import Generator
-from functools import lru_cache
+from functools import cache
 from typing import TYPE_CHECKING
 
 from rich.color_triplet import ColorTriplet
@@ -20,16 +20,23 @@ if TYPE_CHECKING:
 __all__: list[str] = ["CSSColor", "CSSColors", "get_css_map"]
 
 
-@lru_cache(maxsize=1024)
 def get_css_map() -> dict[str, str]:
     """
     Return the mapping of CSS color name (lowercase) to hex string (`#RRGGBB`).
-    Loads the data on first call.
+
+    A fresh copy is returned on every call, so callers may mutate it without
+    affecting the parser patch or other callers.
 
     Returns:
         Dict mapping color name to hex.
     """
-    css_map = {
+    return dict(_css_map())
+
+
+@cache
+def _css_map() -> dict[str, str]:
+    """Build the shared CSS color table on first use (internal; never mutate it)."""
+    return {
         "aliceblue": "#f0f8ff",
         "antiquewhite": "#faebd7",
         "aqua": "#00ffff",
@@ -179,7 +186,6 @@ def get_css_map() -> dict[str, str]:
         "yellow": "#ffff00",
         "yellowgreen": "#9acd32",
     }
-    return css_map
 
 
 # ------------------------------
@@ -191,6 +197,9 @@ def _normalize_name(value: str) -> str:
     return value
 
 
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
+
 def _normalize_hex(value: str) -> str:
     """Normalize hex strings to canonical ``#RRGGBB``.
 
@@ -198,8 +207,7 @@ def _normalize_hex(value: str) -> str:
     3-digit value requires the leading ``#`` so bare words such as ``bad`` are never
     treated as colors. Raises ValueError otherwise.
     """
-    if isinstance(value, str):
-        value = value.strip()
+    value = value.strip()
     had_hash = value.startswith("#")
     if had_hash:
         value = value[1:]
@@ -207,8 +215,9 @@ def _normalize_hex(value: str) -> str:
         value = value[0] * 2 + value[1] * 2 + value[2] * 2
     elif len(value) != 6:
         raise ValueError("Hex value must be a string in the format '#RGB' or '#RRGGBB'.")
-    # Validate hex characters and return in canonical uppercase with leading '#'
-    int(value, 16)  # will raise ValueError if not hex
+    # Check characters explicitly: int(value, 16) would also accept "0x", "+" and "_".
+    if any(c not in _HEX_DIGITS for c in value):
+        raise ValueError(f"Invalid hex value: {value!r}")
     return f"#{value.upper()}"
 
 
@@ -258,21 +267,8 @@ class CSSColor:
         if blue is not None:
             self.blue = blue
 
-        # Fill missing values when possible
-        if self._name and not self._hex and self._name in get_css_map():
-            self.hex = get_css_map()[self._name]
-
-        if self._hex and (self._red < 0 or self._green < 0 or self._blue < 0):
-            r, g, b = self.hex_to_rgb(self._hex)
-            self._red, self._green, self._blue = r, g, b
-
-        if not self._name and self._hex:
-            css_map = get_css_map()
-            derived = _find_name_by_hex(self._hex, css_map)
-            if derived:
-                self._name = derived
-
-        # Final validation
+        # The setters derive whatever they can (hex from a CSS name, RGB from hex,
+        # a CSS name from hex), so all that is left is checking nothing is missing.
         if (
             not self._name
             or not self._hex
@@ -285,7 +281,7 @@ class CSSColor:
         """Create a CSSColor instance from a color name."""
         if not name:
             raise ValueError("Name must be a non-empty string.")
-        css_map = css_map or get_css_map()
+        css_map = css_map or _css_map()
         norm = _normalize_name(name)
         hex_value = css_map.get(norm)
         if not hex_value:
@@ -302,7 +298,7 @@ class CSSColor:
         """
         if not hex:
             raise ValueError("Hex value must be a non-empty string.")
-        css_map = css_map or get_css_map()
+        css_map = css_map or _css_map()
         norm_hex = _normalize_hex(hex)
         name = _find_name_by_hex(norm_hex, css_map)
         if name is None:
@@ -322,7 +318,7 @@ class CSSColor:
         for channel, label in ((red, "red"), (green, "green"), (blue, "blue")):
             if not 0 <= channel <= 255:
                 raise ValueError(f"{label.capitalize()} value must be between 0 and 255.")
-        css_map = css_map or get_css_map()
+        css_map = css_map or _css_map()
         hex_str = _hex_from_rgb(red, green, blue)
         name = _find_name_by_hex(hex_str, css_map)
         if name is None:
@@ -361,11 +357,8 @@ class CSSColor:
     def name(self, value: str) -> None:
         """Set the name of the color."""
         self._name = _normalize_name(value)
-        if self._name in get_css_map() and not self._hex:
-            self.hex = get_css_map()[self._name]
-        if self._hex and any(v < 0 for v in (self._red, self._green, self._blue)):
-            red, green, blue = self.hex_to_rgb(self._hex)
-            self._red, self._green, self._blue = red, green, blue
+        if not self._hex and self._name in _css_map():
+            self.hex = _css_map()[self._name]
 
     @property
     def hex(self) -> str:
@@ -374,16 +367,11 @@ class CSSColor:
 
     @hex.setter
     def hex(self, value: str) -> None:
-        """Set the hex representation of the color."""
+        """Set the hex representation of the color; the RGB channels follow it."""
         self._hex = _normalize_hex(value)
-        if any(v < 0 for v in (self._red, self._green, self._blue)):
-            red, green, blue = self.hex_to_rgb(self._hex)
-            self._red, self._green, self._blue = red, green, blue
+        self._red, self._green, self._blue = self.hex_to_rgb(self._hex)
         if not self._name:
-            css_map = get_css_map()
-            name = _find_name_by_hex(self._hex, css_map)
-            if name:
-                self._name = name
+            self._name = _find_name_by_hex(self._hex, _css_map()) or ""
 
     @property
     def red(self) -> int:
@@ -392,19 +380,8 @@ class CSSColor:
 
     @red.setter
     def red(self, value: int) -> None:
-        """Set the red component of the color."""
-        if 0 <= value <= 255:
-            self._red = value
-        else:
-            raise ValueError("Red value must be between 0 and 255.")
-        if self._green >= 0 and self._blue >= 0:
-            hex_str = _hex_from_rgb(self._red, self._green, self._blue)
-            self.hex = hex_str
-            if not self._name:
-                css_map = get_css_map()
-                name = _find_name_by_hex(self._hex, css_map)
-                if name:
-                    self._name = name
+        """Set the red component of the color; the hex value follows it."""
+        self._set_channel("red", value)
 
     @property
     def green(self) -> int:
@@ -413,19 +390,8 @@ class CSSColor:
 
     @green.setter
     def green(self, value: int) -> None:
-        """Set the green component of the color."""
-        if 0 <= value <= 255:
-            self._green = value
-        else:
-            raise ValueError("Green value must be between 0 and 255.")
-        if self._red >= 0 and self._blue >= 0:
-            hex_str = _hex_from_rgb(self._red, self._green, self._blue)
-            self.hex = hex_str
-            if not self._name:
-                css_map = get_css_map()
-                name = _find_name_by_hex(self._hex, css_map)
-                if name:
-                    self._name = name
+        """Set the green component of the color; the hex value follows it."""
+        self._set_channel("green", value)
 
     @property
     def blue(self) -> int:
@@ -434,19 +400,16 @@ class CSSColor:
 
     @blue.setter
     def blue(self, value: int) -> None:
-        """Set the blue component of the color."""
-        if 0 <= value <= 255:
-            self._blue = value
-        else:
-            raise ValueError("Blue value must be between 0 and 255.")
-        if self._red >= 0 and self._green >= 0:
-            hex_str = _hex_from_rgb(self._red, self._green, self._blue)
-            self.hex = hex_str
-            if not self._name:
-                css_map = get_css_map()
-                name = _find_name_by_hex(self._hex, css_map)
-                if name:
-                    self._name = name
+        """Set the blue component of the color; the hex value follows it."""
+        self._set_channel("blue", value)
+
+    def _set_channel(self, channel: str, value: int) -> None:
+        """Validate and store one RGB channel, then resync ``hex`` once all three are set."""
+        if not 0 <= value <= 255:
+            raise ValueError(f"{channel.capitalize()} value must be between 0 and 255.")
+        setattr(self, f"_{channel}", value)
+        if min(self._red, self._green, self._blue) >= 0:
+            self.hex = _hex_from_rgb(self._red, self._green, self._blue)
 
     def rich(self, reverse: bool = False) -> Text:
         """Return a Rich Text representation of the color."""
@@ -529,7 +492,7 @@ def get_css_colors(
 ) -> Generator[CSSColor, None, None]:
     """Yield a :class:`CSSColor` for every entry in ``css_map`` (default: all CSS colors)."""
     if css_map is None:
-        css_map = get_css_map()
+        css_map = _css_map()
     yield from (CSSColor.from_name(color, css_map) for color in css_map)
 
 

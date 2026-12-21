@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- `CSSColor.hex = ...` now updates `red`/`green`/`blue`; previously the RGB channels kept
+  their old values once set.
+- Hex validation is strict: `CSSColor.hex_to_rgb()`/`from_hex()` and the `hex` setter
+  reject `0x` prefixes, signs and underscores (e.g. `0xabcd`, `ab_cde`), which
+  `int(..., 16)` used to let through.
+- `get_css_map()` returns a fresh copy each call, so mutating the result can no longer
+  change what the patched `Color.parse` resolves.
+
+### Changed
+
+- Simplified `CSSColor`'s setters (one shared channel setter, no duplicated name lookups).
+- Tests no longer depend on run order: `tests/conftest.py` restores Rich's `Color.parse`
+  around every test; the duplicated parametrized test file was merged into
+  `tests/test_individual_colors.py`.
+- pre-commit's mypy hook now installs `rich>=15` and `pytest`, matching the project.
+- Removed a stray `CSS:` front-matter key from `docs/usage.md`; ignored tool caches and
+  `.DS_Store` files.
+
 ## v3.0.0 | 2026-10-04
 
 ### Breaking changes

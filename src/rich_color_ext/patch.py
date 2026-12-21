@@ -15,7 +15,7 @@ from typing import Any
 
 from rich.color import Color, ColorParseError
 
-from rich_color_ext.css import get_css_map
+from rich_color_ext.css import _css_map
 from rich_color_ext.hex_utils import expand_3digit_hex, is_3digit_hex
 
 # The raw ``parse`` class attribute as found at import time (Rich's classmethod,
@@ -69,7 +69,7 @@ def _patched_parse(cls: type[Color], color: str = "") -> Color:
         color_str: str = color.strip().lower()
         if is_3digit_hex(color_str):
             return _original_parse(cls, expand_3digit_hex(color_str))
-        hex6 = get_css_map().get(color_str)
+        hex6 = _css_map().get(color_str)
         if hex6 is not None:
             return _original_parse(cls, hex6)
         raise

@@ -1,47 +1,19 @@
-"""Additional tests for CSS color parsing utilities."""
-
-from collections.abc import Iterable
+"""Tests for CSS color name parsing and the CSSColor helpers."""
 
 import pytest
-from rich.color import Color, ColorParseError
+from rich.color import Color
 
 from rich_color_ext import CSSColor, get_css_map
 from rich_color_ext.patch import _patched_parse
+from tests.helpers import color_cases, rich_knows, unique_hex_cases
 
 
-def _rich_knows(name: str) -> bool:
-    """Return True if Rich's own parser accepts ``name`` (Rich wins for these)."""
-    try:
-        Color.parse(name)
-    except ColorParseError:
-        return False
-    return True
-
-
-def _color_cases() -> Iterable[tuple[str, str]]:
-    """Return sorted CSS color name → hex pairs for parametrization."""
-    css_map = get_css_map()
-    return tuple(sorted(css_map.items()))
-
-
-def _unique_hex_cases() -> Iterable[tuple[str, str]]:
-    """Return colour cases filtered to the first occurrence of each hex value."""
-    seen: set[str] = set()
-    unique: list[tuple[str, str]] = []
-    for name, hex_value in _color_cases():
-        key = hex_value.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        unique.append((name, hex_value))
-    return tuple(unique)
-
-
-@pytest.mark.parametrize("name,hex_value", _color_cases())
-def test_patched_parse_handles_case_insensitive_names(name: str, hex_value: str) -> None:
-    """The patched parser should accept CSS colour names regardless of case."""
-    color = _patched_parse(Color, name.upper())
-    if _rich_knows(name):
+@pytest.mark.parametrize("transform", [str.lower, str.upper], ids=["lower", "upper"])
+@pytest.mark.parametrize("name,hex_value", color_cases())
+def test_patched_parse_css_names(name: str, hex_value: str, transform) -> None:
+    """The patched parser resolves every CSS name, case-insensitively (Rich wins for names it knows)."""
+    color = _patched_parse(Color, transform(name))
+    if rich_knows(name):
         assert color == Color.parse(name)
         return
     assert color.name.lower() == hex_value.lower()
@@ -49,7 +21,7 @@ def test_patched_parse_handles_case_insensitive_names(name: str, hex_value: str)
     assert (rgb.red, rgb.green, rgb.blue) == CSSColor.hex_to_rgb(hex_value)
 
 
-@pytest.mark.parametrize("name,hex_value", _unique_hex_cases())
+@pytest.mark.parametrize("name,hex_value", unique_hex_cases())
 def test_csscolor_from_hex_roundtrip(name: str, hex_value: str) -> None:
     """CSSColor.from_hex should round-trip unique CSS colour hex values."""
     color = CSSColor.from_hex(hex_value)
@@ -58,7 +30,7 @@ def test_csscolor_from_hex_roundtrip(name: str, hex_value: str) -> None:
     assert (color.red, color.green, color.blue) == CSSColor.hex_to_rgb(hex_value)
 
 
-@pytest.mark.parametrize("name,hex_value", _unique_hex_cases())
+@pytest.mark.parametrize("name,hex_value", unique_hex_cases())
 def test_csscolor_from_rgb_roundtrip(name: str, hex_value: str) -> None:
     """CSSColor.from_rgb should derive the same canonical name and hex."""
     red, green, blue = CSSColor.hex_to_rgb(hex_value)
@@ -89,3 +61,35 @@ def test_csscolor_bare_3digit_hex_is_rejected() -> None:
     with pytest.raises(ValueError):
         CSSColor.from_hex("bad")
     assert CSSColor.hex_to_rgb("aabbcc") == (0xAA, 0xBB, 0xCC)
+
+
+@pytest.mark.parametrize("value", ["0xabcd", "ab_cde", "+abcde", "#ggg", "#12345g"])
+def test_csscolor_rejects_non_hex_characters(value: str) -> None:
+    """Hex parsing is strict: no ``0x`` prefixes, signs or underscores."""
+    with pytest.raises(ValueError):
+        CSSColor.hex_to_rgb(value)
+
+
+def test_csscolor_hex_setter_updates_rgb() -> None:
+    """Changing ``hex`` keeps the RGB channels in sync."""
+    color = CSSColor.from_name("red")
+    color.hex = "#0000ff"
+    assert (color.red, color.green, color.blue) == (0, 0, 255)
+
+
+def test_csscolor_channel_setter_updates_hex() -> None:
+    """Changing one channel recomputes ``hex``."""
+    color = CSSColor.from_name("black")
+    color.green = 0x80
+    assert color.hex == "#008000"
+    assert (color.red, color.green, color.blue) == (0, 0x80, 0)
+
+
+def test_get_css_map_returns_independent_copy() -> None:
+    """Mutating the returned map must not leak into later calls (or the parser)."""
+    css_map = get_css_map()
+    css_map["notacolor"] = "#123456"
+    del css_map["rebeccapurple"]
+    fresh = get_css_map()
+    assert "notacolor" not in fresh
+    assert fresh["rebeccapurple"] == "#663399"

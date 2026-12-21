@@ -20,7 +20,7 @@ Use `uv` for everything.
 ## Architecture
 
 - **`patch.py`** is the core: `install()` sets `Color.parse` to `classmethod(_patched_parse)` (like Rich: instance calls work and subclasses get their own type back). `_patched_parse` is `lru_cache`d and is **Rich-first**: it calls Rich's original parse function with the receiving `cls` and only on `ColorParseError` tries `#abc` hex expansion and the CSS name map, otherwise re-raising. `uninstall()` restores Rich's original classmethod object. Both are idempotent and serialised by a module-level lock; `is_installed()` inspects `Color.__dict__["parse"]` (no flag).
-- **`css.py`** owns `get_css_map()`, the CSS4 name → hex lookup, embedded in the package, plus the `CSSColor`/`CSSColors` helpers.
+- **`css.py`** owns the CSS4 name → hex table (`_css_map()`, cached, internal) and `get_css_map()`, which returns a fresh copy, plus the `CSSColor`/`CSSColors` helpers.
 - **`hex_utils.py`** has `is_3digit_hex()` / `expand_3digit_hex()` (both require the leading `#`), plus `is_dark`/`is_light`.
 - The CLI and loguru logger were removed in v2.0.0; don't reintroduce them.
 - Only `install()` should mutate global state. No `rich.traceback.install()` or other import-time side effects in `__init__.py` or `css.py`.
@@ -28,7 +28,8 @@ Use `uv` for everything.
 ## Testing notes
 
 - `tests/test_import_side_effects.py` guards against import-time side effects.
-- Names Rich already knows (`red`, `orchid`, ...) must resolve to Rich's color, not the CSS hex; parametrized tests account for this via `_rich_knows`.
+- Names Rich already knows (`red`, `orchid`, ...) must resolve to Rich's color, not the CSS hex; parametrized tests account for this via `rich_knows` in `tests/helpers.py`.
+- `tests/conftest.py` restores Rich's `Color.parse` around every test, so tests must call `install()` themselves and never rely on run order.
 
 ## Versioning
 

@@ -26,6 +26,11 @@ from rich_color_ext.css import CSSColor
 assert CSSColor.hex_to_rgb("#ff0000") == (255, 0, 0)
 ```
 
+A `CSSColor` keeps its values in sync: setting `hex` updates `red`/`green`/`blue`,
+and setting a channel updates `hex`. Hex input must be `#RGB`, `#RRGGBB` or bare
+`RRGGBB`; anything else (such as `0xabcd` or `ab_cde`) raises `ValueError`.
+`get_css_map()` returns a fresh copy on each call, so it is safe to modify.
+
 ## API reference
 
 ::: rich_color_ext.css
